@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#17345f">
+<title>Email Flow</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5fa;color:#172033;font-family:Arial,system-ui,sans-serif}
+.app{max-width:620px;min-height:100vh;margin:auto;background:white}
+header{padding:25px 20px;background:linear-gradient(135deg,#17345f,#2865bd);color:white;border-radius:0 0 22px 22px}
+h1{margin:0 0 6px;font-size:27px}header p{margin:0;font-size:14px;opacity:.9}
+main{padding:16px}.card{border:1px solid #e1e7f0;border-radius:16px;padding:15px;margin-bottom:14px}
+h2{font-size:17px;margin:0 0 12px}label{display:block;font-size:13px;font-weight:bold;margin:12px 0 6px}
+textarea,input{width:100%;border:1px solid #cbd5e1;border-radius:10px;padding:12px;font:14px/1.5 Arial;background:#fbfcff}
+textarea{min-height:145px;resize:vertical}button{border:0;border-radius:10px;padding:12px;font-weight:bold;font-size:14px}
+.primary{background:#2563eb;color:white;width:100%}.soft{background:#edf2fa;color:#21395e}.green{background:#079455;color:white;flex:1}.red{background:#fff0ef;color:#b42318}
+.row{display:flex;gap:8px;margin-top:10px}.row button{flex:1}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:12px}
+.stat{text-align:center;padding:9px 3px;background:#f6f8fc;border-radius:9px}.stat b{display:block;font-size:20px}.stat small{font-size:10px;color:#667085}
+.note,.status{font-size:12px;line-height:1.5;color:#667085;margin-top:9px}.status{color:#087443;font-weight:bold;min-height:18px}
+#progress{display:none}.recipient{padding:12px;background:#f1fbf5;border:1px solid #b7e4c7;border-radius:9px;word-break:break-all}
+footer{text-align:center;padding:15px;color:#667085;font-size:11px;line-height:1.5}
+@media(max-width:380px){.stats{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body><div class="app">
+<header><h1>✉️ Email Flow</h1><p>Offline-first email list manager</p></header>
+<main>
+<section class="card">
+<h2>1. Add email addresses</h2>
+<textarea id="input" placeholder="Paste emails here — one per line, or separated by commas."></textarea>
+<div class="note">Email cleaning and list storage happen on this device. No cloud account is required for these features.</div>
+<label>Subject (optional)</label><input id="subject" placeholder="Email subject">
+<label>Message (optional)</label><textarea id="message" style="min-height:90px" placeholder="Write your message..."></textarea>
+<div class="row"><button class="soft" onclick="pasteText()">Paste</button><button class="soft" onclick="clearInput()">Clear</button></div>
+<button class="primary" style="margin-top:10px" onclick="cleanList()">Clean emails and save</button>
+<div class="stats">
+<div class="stat"><b id="total">0</b><small>INPUT</small></div>
+<div class="stat"><b id="unique">0</b><small>UNIQUE</small></div>
+<div class="stat"><b id="duplicates">0</b><small>DUPLICATES</small></div>
+<div class="stat"><b id="invalid">0</b><small>INVALID</small></div>
+</div><div class="status" id="status"></div>
+</section>
+<section class="card">
+<h2>2. Work through the list</h2>
+<div class="stats">
+<div class="stat"><b id="pTotal">0</b><small>TOTAL</small></div>
+<div class="stat"><b id="opened">0</b><small>OPENED</small></div>
+<div class="stat"><b id="remaining">0</b><small>REMAINING</small></div>
+<div class="stat"><b id="percent">0%</b><small>PROGRESS</small></div>
+</div>
+<label>Next recipient</label><div class="recipient" id="recipient">No list loaded</div>
+<div class="row"><button class="green" onclick="openNext()">Open next email draft</button><button class="soft" onclick="undo()">Undo</button></div>
+<div class="row"><button class="soft" onclick="copyList()">Copy clean list</button><button class="red" onclick="resetAll()">Reset all</button></div>
+<div class="note">The app opens a draft in the phone's email app. You must review it and press Send yourself. Opened does not mean sent.</div>
+<div class="status" id="progressStatus"></div>
+</section>
+<section class="card"><h2>3. Cleaned email list</h2><textarea id="output" readonly placeholder="Cleaned addresses appear here."></textarea></section>
+</main>
+<footer>Offline features use this phone's storage. Opening Gmail or another email provider requires internet and is subject to that provider's sending limits. Only contact people who have agreed to receive your emails.</footer>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+let data={emails:[],index:0,opened:[],counts:{total:0,duplicates:0,invalid:0}};
+function save(){localStorage.setItem('emailFlowData',JSON.stringify(data))}
+function load(){try{data={...data,...JSON.parse(localStorage.getItem('emailFlowData')||'{}')}}catch(e){}render()}
+function valid(s){
+ if(!s||s.length>254||/\s/.test(s))return false;
+ let i=s.lastIndexOf('@');if(i<1||i!==s.indexOf('@')||i===s.length-1)return false;
+ let a=s.slice(0,i),d=s.slice(i+1);
+ if(a.length>64||a.startsWith('.')||a.endsWith('.')||a.includes('..'))return false;
+ if(!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(a))return false;
+ if(!d.includes('.')||d.startsWith('.')||d.endsWith('.')||d.includes('..'))return false;
+ return d.split('.').every(x=>/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(x))
+}
+function cleanList(){
+ let raw=$('input').value.split(/[\s,;]+/).map(x=>x.trim().replace(/^<|>$/g,'')).filter(Boolean),seen=new Set(),out=[],du=0,bad=0;
+ for(let e of raw){if(!valid(e)){bad++;continue}let k=e.toLowerCase();if(seen.has(k)){du++;continue}seen.add(k);out.push(e)}
+ data={emails:out,index:0,opened:[],counts:{total:raw.length,duplicates:du,invalid:bad}};save();render();
+ $('status').textContent=out.length?'Cleaned and saved on this phone.':'No valid email addresses found.'
+}
+function render(){
+ let c=data.counts||{total:0,duplicates:0,invalid:0},n=data.emails.length,o=data.opened.length;
+ $('total').textContent=c.total||0;$('unique').textContent=n;$('duplicates').textContent=c.duplicates||0;$('invalid').textContent=c.invalid||0;
+ $('output').value=data.emails.join('\n');$('pTotal').textContent=n;$('opened').textContent=o;$('remaining').textContent=Math.max(0,n-o);$('percent').textContent=(n?Math.round(o/n*100):0)+'%';
+ $('recipient').textContent=data.emails[data.index]|| (n?'All recipients opened':'No list loaded')
+}
+function openNext(){
+ let e=data.emails[data.index];if(!e){$('progressStatus').textContent='No next recipient.';return}
+ let s=$('subject').value||'',m=$('message').value||'';
+ if(window.NativeEmail&&NativeEmail.openDraft){NativeEmail.openDraft(e,s,m)}
+ else{location.href='mailto:'+encodeURIComponent(e)+'?subject='+encodeURIComponent(s)+'&body='+encodeURIComponent(m)}
+ data.opened.push(e);data.index++;save();render();$('progressStatus').textContent='Draft opened/requested. Review and send in your email app.'
+}
+function undo(){if(!data.opened.length)return;data.opened.pop();data.index=Math.max(0,data.index-1);save();render();$('progressStatus').textContent='Last recipient returned to the queue.'}
+function resetAll(){if(!confirm('Delete saved list and progress on this phone?'))return;data={emails:[],index:0,opened:[],counts:{total:0,duplicates:0,invalid:0}};save();$('input').value='';$('subject').value='';$('message').value='';$('status').textContent='';$('progressStatus').textContent='';render()}
+async function pasteText(){try{$('input').value=await navigator.clipboard.readText()}catch(e){$('input').focus();$('status').textContent='Tap and hold in the box, then choose Paste.'}}
+function clearInput(){$('input').value=''}
+async function copyList(){try{await navigator.clipboard.writeText(data.emails.join('\n'));$('progressStatus').textContent='List copied.'}catch(e){$('output').select();document.execCommand('copy')}}
+load();
+</script></body></html>
